@@ -1,6 +1,6 @@
-import { frame, length, halfWidth } from './world.js';
+import { frame, length, railSpacing, trackRails } from './world.js';
 
-export const lapCount = 5;
+export const lapCount = 1;
 export const raceDistance = length * lapCount;
 
 const divisions = Math.ceil(length);
@@ -30,39 +30,58 @@ function project(x, z, previousDistance) {
   return best;
 }
 
-function angleDifference(target, current) {
-  const difference = target - current;
-  return Math.atan2(Math.sin(difference), Math.cos(difference));
+function touchingRail(rail, x, z, fx, fz, halfLength, halfWidth) {
+  const ax = rail.a.x - x, az = rail.a.z - z;
+  const bx = rail.b.x - x, bz = rail.b.z - z;
+  const aLong = ax * fx + az * fz;
+  const bLong = bx * fx + bz * fz;
+  if (Math.min(aLong,bLong) > halfLength || Math.max(aLong,bLong) < -halfLength) return 0;
+
+  const aSide = -ax * fz + az * fx;
+  const bSide = -bx * fz + bz * fx;
+  if (Math.min(aSide,bSide) > halfWidth || Math.max(aSide,bSide) < -halfWidth) return 0;
+
+  const margin = halfLength * Math.abs(rail.nx * fx + rail.nz * fz)
+    + halfWidth * Math.abs(-rail.nx * fz + rail.nz * fx);
+  const inward = -(ax * rail.nx + az * rail.nz);
+  if (inward < -margin || inward >= margin) return 0;
+  return margin - inward;
 }
 
 function roadPose(car, x, z) {
   const next = project(x, z, car.d);
-  const relativeYaw = car.yaw - frame(next.d).yaw;
-  const clearance = 1.12 * Math.abs(Math.cos(relativeYaw)) + 2.24 * Math.abs(Math.sin(relativeYaw));
-  const roadLimit = halfWidth - clearance;
-  const lane = clamp(next.lane, -roadLimit, roadLimit);
-  if (lane !== next.lane) {
-    const { p } = frame(next.d, lane);
-    x = p.x;
-    z = p.z;
+  const cell = Math.floor(next.d / railSpacing);
+  const size = trackRails[0].length;
+  const halfLength = car.halfLength ?? 2.24;
+  const halfWidth = car.halfWidth ?? 1.12;
+  const fx = Math.cos(car.yaw);
+  const fz = -Math.sin(car.yaw);
+  let wall = null;
+
+  // Read the same segments used to draw the barriers, including their ends.
+  for (const rails of trackRails) {
+    for (let i = cell - 2; i <= cell + 2; i++) {
+      const rail = rails[(i % size + size) % size];
+      const depth = touchingRail(rail, x, z, fx, fz, halfLength, halfWidth);
+      if (depth > 0 && (!wall || depth > wall.depth)) wall = {nx:rail.nx,nz:rail.nz,depth};
+    }
   }
-  return { x, z, d: next.d, lane, wall: lane !== next.lane };
+  if (!wall) return {x,z,d:next.d,lane:next.lane,wall};
+  x += wall.nx * (wall.depth + .01);
+  z += wall.nz * (wall.depth + .01);
+  const corrected = project(x,z,next.d);
+  return {x,z,d:corrected.d,lane:corrected.lane,wall};
 }
 
 export function drive(car, input, dt, braking = false) {
   const driftGrip = braking ? clamp((car.v - 5) / 11, 0, 1) : 0;
   const turnLimit = .58 / (1 + Math.abs(car.v) * .095);
   car.steer += (input * turnLimit - car.steer) * (1 - Math.exp(-11 * dt));
-  const yawRate = -car.v * Math.tan(car.steer) / 2.85;
+  const yawRate = -car.v * Math.tan(car.steer) / (car.wheelbase ?? 2.85);
   car.yaw += yawRate * (1 + driftGrip * .16) * dt;
   const targetSlip = clamp(-yawRate * driftGrip * .26, -.46, .46);
   const slipRate = driftGrip > 0 ? 5 : 8;
   car.slip = targetSlip + ((car.slip ?? 0) - targetSlip) * Math.exp(-slipRate * dt);
-  if (car.reboundTime > 0) {
-    car.yaw += angleDifference(car.reboundYaw, car.yaw) * (1 - Math.exp(-5 * dt));
-    car.reboundTime = Math.max(0, car.reboundTime - dt);
-  }
-
   const distance = car.v * dt;
   const travelYaw = car.yaw + car.slip;
   const forwardX = Math.cos(travelYaw);
@@ -76,20 +95,14 @@ export function drive(car, input, dt, braking = false) {
   car.reboundZ = (car.reboundZ ?? 0) * decay;
   if (!next.wall) return distance;
 
-  const road = frame(next.d);
-  const side = Math.sign(next.lane);
-  const normalX = -Math.sin(road.yaw) * side;
-  const normalZ = -Math.cos(road.yaw) * side;
+  const {nx:normalX,nz:normalZ} = next.wall;
   const impact = Math.max(0, -(forwardX * normalX + forwardZ * normalZ) * car.v);
-  if (impact > .08) {
-    const kick = clamp(1.6 + impact * .29, 1.6, 8.5);
+  if (impact > 1.3) {
+    const kick = clamp(impact * .43, 0, 7.5);
     car.reboundX = normalX * kick;
     car.reboundZ = normalZ * kick;
-    const inwardYaw = Math.atan2(-normalZ, normalX) + (car.v < 0 ? Math.PI : 0);
-    car.reboundYaw = car.yaw + clamp(angleDifference(inwardYaw, car.yaw), -.50, .50);
-    car.reboundTime = .43;
     car.slip *= .35;
-    car.v *= 1 - .90 * Math.min(1, impact / Math.abs(car.v));
+    car.v *= 1 - .94 * Math.min(1, impact / Math.abs(car.v));
   }
   return car.v * dt;
 }
@@ -97,17 +110,18 @@ export function drive(car, input, dt, braking = false) {
 function carContact(a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
-  if (dx * dx + dz * dz > 25) return null;
+  const reach = car => Math.hypot(car.halfLength ?? 2.24, car.halfWidth ?? 1.10);
+  if (dx * dx + dz * dz > (reach(a) + reach(b)) ** 2) return null;
 
   const axesA = [{x: Math.cos(a.yaw), z: -Math.sin(a.yaw)}, {x: Math.sin(a.yaw), z: Math.cos(a.yaw)}];
   const axesB = [{x: Math.cos(b.yaw), z: -Math.sin(b.yaw)}, {x: Math.sin(b.yaw), z: Math.cos(b.yaw)}];
-  const radius = (axis, axes) => 2.24 * Math.abs(axis.x * axes[0].x + axis.z * axes[0].z)
-    + 1.10 * Math.abs(axis.x * axes[1].x + axis.z * axes[1].z);
+  const radius = (axis, axes, car) => (car.halfLength ?? 2.24) * Math.abs(axis.x * axes[0].x + axis.z * axes[0].z)
+    + (car.halfWidth ?? 1.10) * Math.abs(axis.x * axes[1].x + axis.z * axes[1].z);
 
   let contact = null;
   for (const axis of [...axesA, ...axesB]) {
     const offset = dx * axis.x + dz * axis.z;
-    const depth = radius(axis, axesA) + radius(axis, axesB) - Math.abs(offset);
+    const depth = radius(axis, axesA, a) + radius(axis, axesB, b) - Math.abs(offset);
     if (depth <= 0) return null;
     if (!contact || depth < contact.depth) {
       const sign = offset < 0 ? -1 : 1;
@@ -160,7 +174,7 @@ export function resolveCarContacts(drivers) {
 
 export function playerSpeed(car, { forward, reverse, boost, brake, steering = false }, dt) {
   const direction = Number(forward) - Number(reverse);
-  const forwardLimit = car.slow ? 10 : car.boost ? 43 : boost ? 38 : 31;
+  const forwardLimit = car.slow ? 10 : car.boost ? 66 : boost ? 58 : 50;
   const target = direction < 0 ? -7 : direction * forwardLimit;
   const changingDirection = Math.sign(car.v) === -direction && Math.abs(car.v) > .15;
   const slowing = brake || changingDirection;

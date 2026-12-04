@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {surfaceUnderCar} from './world.js';
 
 export const skidLifetime = 3;
 
@@ -44,6 +45,10 @@ export function createSkidMarks(scene) {
   scene.add(mesh);
 
   const pose = new T.Object3D();
+  const longAxis = new T.Vector3();
+  const widthAxis = new T.Vector3();
+  const normal = new T.Vector3();
+  const basis = new T.Matrix4();
   let previous = null;
   let cursor = 0;
   let latest = -Infinity;
@@ -62,19 +67,25 @@ export function createSkidMarks(scene) {
 
     const forwardX = Math.cos(car.yaw);
     const forwardZ = -Math.sin(car.yaw);
-    const contacts = [-.94, .94].map(side => ({
-      x: car.x - forwardX * 1.43 - forwardZ * side,
-      z: car.z - forwardZ * 1.43 + forwardX * side,
+    const halfTrack = car.rearTrackHalf ?? .94;
+    const axle = car.rearAxleX ?? -1.43;
+    const contacts = [-halfTrack, halfTrack].map(side => ({
+      x: car.x + forwardX * axle - forwardZ * side,
+      z: car.z + forwardZ * axle + forwardX * side,
+      y: surfaceUnderCar(car, axle, side),
     }));
     if (previous && Math.hypot(contacts[0].x-previous[0].x, contacts[0].z-previous[0].z) < .26) return;
     if (previous) {
-      contacts.forEach(({x,z}, i) => {
+      contacts.forEach(({x,y,z}, i) => {
         const old = previous[i];
         const dx = x - old.x;
         const dz = z - old.z;
-        pose.position.set((x + old.x) / 2, .023, (z + old.z) / 2);
-        pose.rotation.set(-Math.PI / 2, 0, Math.atan2(-dz, dx));
-        pose.scale.set(Math.hypot(dx,dz) + .01, .27, 1);
+        pose.position.set((x + old.x) / 2, (y + old.y) / 2 + .045, (z + old.z) / 2);
+        longAxis.set(dx, y - old.y, dz).normalize();
+        widthAxis.set(dz, 0, -dx).normalize();
+        normal.crossVectors(longAxis, widthAxis);
+        pose.quaternion.setFromRotationMatrix(basis.makeBasis(longAxis, widthAxis, normal));
+        pose.scale.set(Math.hypot(dx, y - old.y, dz) + .01, .27, 1);
         pose.updateMatrix();
         mesh.setMatrixAt(cursor, pose.matrix);
         times.setX(cursor, time);

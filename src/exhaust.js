@@ -42,7 +42,7 @@ export function createExhaust(parent) {
     }
   }
 
-  return (time, intensity) => {
+  function render(time, intensity) {
     group.visible = intensity > 0.002;
     if (!group.visible) return;
 
@@ -57,5 +57,10 @@ export function createExhaust(parent) {
       sprite.material.opacity = intensity ** 1.45 * (1 - age) ** .82 * (.76 + .19 * Math.sin(time * 25 + phase * 17));
       sprite.material.rotation = side * drift;
     }
+  }
+  render.setMount = (halfLength, halfWidth, height) => {
+    group.position.set(-halfLength - .045, height * .25, 0);
+    group.scale.z = halfWidth / 1.10;
   };
+  return render;
 }

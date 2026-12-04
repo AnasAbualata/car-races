@@ -1,172 +1,193 @@
 import * as T from 'three';
-export const curve=new T.CatmullRomCurve3([[0,0],[54,0],[68,-13],[58,-36],[45,-49],[51,-70],[38,-78],[5,-66],[-8,-61],[-13,-79],[-36,-72],[-51,-56],[-44,-24],[-65,-13],[-60,-1],[-34,0]].map(([x,z])=>new T.Vector3(x*1.82,0,z*1.82)),true);
-curve.arcLengthDivisions=1400;
-const length=curve.getLength();
-export const halfWidth=12;
-export {length};
-export function frame(distance,lane=0){
- const u=((distance/length)%1+1)%1, p=curve.getPointAt(u), t=curve.getTangentAt(u);
- p.x-=t.z*lane;p.z+=t.x*lane;
- return {p,yaw:-Math.atan2(t.z,t.x)};
-}
-export function world(scene, maxAnisotropy = 4){
- scene.background=new T.Color(0x181536);scene.fog=new T.FogExp2(0x211e41,.009);
- const fill=new T.DirectionalLight(0x77baff,1.3);fill.position.set(-4,6,-8);scene.add(fill);
- const light=new T.HemisphereLight(0xd8e5ff,0x68619e,2.35);scene.add(light);
- const key=new T.DirectionalLight(0xffecd8,2.6);key.position.set(5,14,6);scene.add(key);
- const cube=new T.BoxGeometry();
- function block(x,y,z,w,h,d,color,angle=0){
- const o=new T.Mesh(cube,new T.MeshStandardMaterial({color}));o.position.set(x,y,z);o.scale.set(w,h,d);o.rotation.y=angle;scene.add(o);return o;}
- block(0,-.24,-35,800,.3,800,0x121125);
- function strip(a,b,color,height){
- const v=[],idx=[];for(let i=0;i<=480;i++){for(const lane of [a,b]){const {p}=frame(i*length/480,lane);v.push(p.x,height,p.z)}if(i){const n=i*2;idx.push(n-2,n-1,n,n,n-1,n+1)}}
- const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setIndex(idx);scene.add(new T.Mesh(g,new T.MeshBasicMaterial({color,side:T.DoubleSide})))}
- strip(-halfWidth,halfWidth,0x262b3a,.01);
- for(const side of [-1,1]){
-  strip(side*(halfWidth-.25),side*(halfWidth-.05),side<0?0xff409b:0x47eddf,.06);
-  strip(side*(halfWidth-.85),side*(halfWidth-.75),0xc5bee1,.065);
- }
- function textureFrom(canvas) {
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.anisotropy = Math.min(8, maxAnisotropy);
-  return texture;
- }
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ovalPoints, ovalSurface } from './indy-route.js';
+import { ovalEdges } from './indy-edges.js';
 
- function sign(label, x, y, z, width, height, angle, color, startFinish = false) {
+export const curve = new T.CatmullRomCurve3(ovalPoints.map(([x, z]) =>
+  new T.Vector3((x - 550) * 1800 / 1100, 0, (z - 550) * 1800 / 1100)), true);
+curve.arcLengthDivisions = 4000;
+export const length = curve.getLength();
+export const halfWidth = 6.5;
+
+function loopFraction(distance) {
+  const turns = distance / length;
+  return turns - Math.floor(turns);
+}
+
+export function roadEdges(distance) {
+  const sample = loopFraction(distance) * ovalEdges.length;
+  const index = Math.floor(sample);
+  const a = ovalEdges[index];
+  const b = ovalEdges[(index + 1) % ovalEdges.length];
+  return {
+    left: T.MathUtils.lerp(a[0], b[0], sample - index),
+    right: T.MathUtils.lerp(a[1], b[1], sample - index),
+  };
+}
+
+export function roadHeight(distance, lane = 0) {
+  const sample = loopFraction(distance) * ovalSurface.length;
+  const index = Math.floor(sample);
+  const a = ovalSurface[index];
+  const b = ovalSurface[(index + 1) % ovalSurface.length];
+  const fraction = sample - index;
+  const edge = lane < 0 ? 0 : 2;
+  const center = T.MathUtils.lerp(a[1], b[1], fraction);
+  const side = T.MathUtils.lerp(a[edge], b[edge], fraction);
+  return T.MathUtils.lerp(center, side, Math.abs(lane) / 5);
+}
+
+export function frame(distance, lane = 0) {
+  const fraction = loopFraction(distance);
+  const p = curve.getPointAt(fraction);
+  const tangent = curve.getTangentAt(fraction);
+  p.x -= tangent.z * lane;
+  p.z += tangent.x * lane;
+  p.y = roadHeight(distance, lane);
+  return {p, yaw: -Math.atan2(tangent.z, tangent.x)};
+}
+
+const railCount = Math.ceil(length / 4);
+export const railSpacing = length / railCount;
+export const trackRails = [-1,1].map(side => {
+  const points = Array.from({length: railCount}, (_, i) => {
+    const distance = i * railSpacing;
+    const edge = roadEdges(distance);
+    return frame(distance, side * (side < 0 ? edge.left : edge.right)).p;
+  });
+  return points.map((a,i) => {
+    const b = points[(i + 1) % railCount];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const span = Math.hypot(dx,dz);
+    return {a,b, nx: side * dz / span, nz: -side * dx / span};
+  });
+});
+
+export function surfaceUnderCar(car, x, z, roadYaw = frame(car.d).yaw) {
+  const angle = car.yaw - roadYaw;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return roadHeight(car.d + x * c + z * s, car.lane - x * s + z * c);
+}
+
+export async function world(scene, maxAnisotropy = 4) {
+  scene.background = new T.Color(0xa3bcda);
+  scene.fog = new T.FogExp2(0xc1cad9, .00075);
+  scene.add(new T.HemisphereLight(0xe5f3ff, 0xa39a88, 1.9));
+  const sunlight = new T.DirectionalLight(0xffeed9, 1.45);
+  sunlight.position.set(-175, 390, 240);
+  scene.add(sunlight);
+
+  const url = import.meta.env.BASE_URL + 'tracks/indianapolis/scene.gltf';
+  const {scene: venue} = await new GLTFLoader().loadAsync(url);
+  venue.name = 'Indianapolis Motor Speedway';
+  venue.traverse(object => {
+    if (object.isMesh && object.material.map) {
+      object.material.map.anisotropy = Math.min(maxAnisotropy, 8);
+    }
+  });
+  scene.add(venue);
+  showTrackEdges(scene);
+  startLine(scene, maxAnisotropy);
+}
+
+function showTrackEdges(scene) {
+  const materials = [
+    new T.MeshStandardMaterial({color:0xa7adb7,roughness:.8,side:T.DoubleSide}),
+    new T.MeshBasicMaterial({color:0xffd073,side:T.DoubleSide}),
+    new T.MeshBasicMaterial({color:0xf5f1df,side:T.DoubleSide}),
+  ];
+  const build = [[],[],[]];
+  function moved(point, rail, inset, height) {
+    return new T.Vector3(point.x + rail.nx * inset, point.y + height, point.z + rail.nz * inset);
+  }
+  function quad(buffer, a, b, c, d) {
+    for (const p of [a,b,c,b,d,c]) buffer.push(p.x,p.y,p.z);
+  }
+  for (const rails of trackRails) {
+    for (const rail of rails) {
+      const {a,b} = rail;
+      quad(build[0],moved(a,rail,0,-.22),moved(a,rail,0,.92),
+        moved(b,rail,0,-.22),moved(b,rail,0,.92));
+      quad(build[1],moved(a,rail,0,.92),moved(a,rail,-.23,.92),
+        moved(b,rail,0,.92),moved(b,rail,-.23,.92));
+      quad(build[1],moved(a,rail,0,.78),moved(a,rail,0,.92),
+        moved(b,rail,0,.78),moved(b,rail,0,.92));
+      quad(build[2],moved(a,rail,.42,.09),moved(a,rail,.23,.09),
+        moved(b,rail,.42,.09),moved(b,rail,.23,.09));
+    }
+  }
+  build.forEach((vertices,i) => {
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+    geometry.computeVertexNormals();
+    scene.add(new T.Mesh(geometry,materials[i]));
+  });
+}
+
+function startLine(scene, maxAnisotropy) {
+  const tile = .45;
+  const count = 28;
+  const geometry = new T.PlaneGeometry(tile, tile);
+  const tiles = new T.InstancedMesh(geometry, new T.MeshBasicMaterial(), count * 2);
+  const marker = new T.Object3D();
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < count; col++) {
+      const distance = (row - .5) * tile;
+      const lane = (col - (count - 1) / 2) * tile;
+      const {p, yaw} = frame(distance, lane);
+      marker.position.copy(p);
+      marker.position.y += .045;
+      marker.rotation.set(-Math.PI / 2, yaw, 0, 'YXZ');
+      marker.updateMatrix();
+      const index = row * count + col;
+      tiles.setMatrixAt(index, marker.matrix);
+      tiles.setColorAt(index, new T.Color((row + col) % 2 ? 0xe8e5de : 0x1b1c23));
+    }
+  }
+  scene.add(tiles);
+
+  const {p, yaw} = frame(8);
+  const portal = new T.Group();
+  portal.position.copy(p);
+  portal.rotation.y = yaw;
+  const steel = new T.MeshStandardMaterial({color: 0x29354a, metalness: .38, roughness: .5});
+  const block = (w, h, d, x, y, z) => {
+    const part = new T.Mesh(new T.BoxGeometry(w,h,d), steel);
+    part.position.set(x,y,z);
+    portal.add(part);
+    return part;
+  };
+  for (const side of [-1, 1]) {
+    const z = side * (halfWidth + .85);
+    block(.6,6.25,.43,0,3,z);
+    block(1.12,.38,.86,0,.15,z);
+  }
+  block(.62,.46,halfWidth * 2 + 2,0,6.25,0);
+  block(.6,1.45,12.1,0,5.65,0);
   const canvas = document.createElement('canvas');
-  canvas.width = startFinish ? 2048 : 1024;
+  canvas.width = 2048;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
   ctx.fillStyle = '#0c1527';
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 7;
-  ctx.strokeRect(12, 12, w - 24, h - 24);
-  ctx.font = startFinish ? '900 146px Arial' : 'italic 800 122px Arial';
+  ctx.fillRect(0,0,2048,256);
+  ctx.strokeStyle = '#65ffde';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(13,13,2022,230);
+  ctx.fillStyle = '#fff9eb';
+  ctx.font = '900 145px Arial';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = startFinish ? '#fff9eb' : color;
-  ctx.fillText(label, w / 2, h / 2 + 6, w * .76);
-  if (startFinish) {
-   ctx.fillStyle = color;
-   for (const edge of [48, w - 144]) {
-    for (let row = 0; row < 3; row++) {
-     for (let col = 0; col < 3; col++) {
-      if ((row + col) % 2 === 0) ctx.fillRect(edge + col * 32, 80 + row * 32, 32, 32);
-     }
-    }
-   }
+  ctx.fillText('START | FINISH',1024,135);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.anisotropy = Math.min(maxAnisotropy, 8);
+  for (const side of [-1, 1]) {
+    const panel = new T.Mesh(new T.PlaneGeometry(12,1.40),new T.MeshBasicMaterial({map:texture}));
+    panel.position.set(side * .31,5.65,0);
+    panel.rotation.y = side * Math.PI / 2;
+    portal.add(panel);
   }
-  const material = new T.MeshBasicMaterial({map: textureFrom(canvas)});
-  const panel = new T.Mesh(new T.PlaneGeometry(width, height), material);
-  panel.position.set(x, y, z);
-  panel.rotation.y = angle;
-  scene.add(panel);
- }
-
- const gantryX = 8.5;
- const span = halfWidth * 2 + 2.1;
- for (const side of [-1, 1]) {
-  const z = side * (halfWidth + .75);
-  block(gantryX, .19, z, 1.5, .38, 1.25, 0x4f5868);
-  for (const x of [gantryX - .53, gantryX + .53]) {
-   block(x, 3.10, z, .22, 6.2, .24, 0x505e72);
-  }
-  for (let rung = 1; rung <= 5; rung++) {
-   block(gantryX, rung + .38, z, 1.07, .13, .14, 0x626f80);
-   block(gantryX, rung + .9, z, 1.40, .13, .14, 0x424f62).rotation.z = (rung % 2 ? 1 : -1) * .74;
-  }
- }
- for (const level of [5.82, 6.65]) block(gantryX, level, 0, .82, .19, span, 0x515f73);
- for (let z = -halfWidth; z <= halfWidth; z += 2) {
-  block(gantryX, 6.23, z, .44, .95, .12, 0x586779).rotation.x = .55;
- }
- block(gantryX, 6.22, 0, .90, 1.71, 13.6, 0x253144);
- sign('START | FINISH', gantryX - .46, 6.22, 0, 13.35, 1.56, -Math.PI / 2, '#ff8dbb', true);
- sign('START | FINISH', gantryX + .46, 6.22, 0, 13.35, 1.56, Math.PI / 2, '#65ffde', true);
- sign('夜  /  MIDNIGHT',25,5,-16,9,2,0,'#ff75b9');
- sign('SHIBUYA',-32,7,-17,12,2.3,0,'#6affed');
- const batches=new Map(),dummy=new T.Object3D();
- function instance(color,x,y,z,w,h,d,angle=0){dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.rotation.set(0,angle,0);dummy.updateMatrix();if(!batches.has(color))batches.set(color,[]);batches.get(color).push(dummy.matrix.clone())}
- for(let s=0;s<length;s+=5){const {p,yaw}=frame(s);instance(0xa2a0ba,p.x,.055,p.z,1.5,.025,.09,yaw)}
- for(let j=0;j<40;j++)for(let k=0;k<2;k++)instance((j+k)%2?0xeee8eb:0x101122,k*.6,.08,(j-19.5)*.58,.60,.02,.58);
- for(let s=10;s<length;s+=15){const {p,yaw}=frame(s,halfWidth+.8);instance(0x66617e,p.x,2,p.z,.13,4,.13);instance(0xb4ffff,p.x,4,p.z,2.5,.12,.26,yaw)}
- let seed=17;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
- const facades=[];
- for(let style=0;style<4;style++){
-  const tile = document.createElement('canvas');
-  tile.width = 512;
-  tile.height = 1024;
-  const ctx = tile.getContext('2d');
-  const w = tile.width;
-  const stories = style === 2 ? 4 : 5;
-  const columns = style === 1 ? 5 : 4;
-  const wall = ctx.createLinearGradient(0, 0, w, 0);
-  wall.addColorStop(0, '#374151');
-  wall.addColorStop(.46, ['#687282','#6a606c','#526575','#6a6973'][style]);
-  wall.addColorStop(1, '#394352');
-  ctx.fillStyle = wall;
-  ctx.fillRect(0, 0, w, tile.height);
-  for (let row = 0; row < stories; row++) {
-   const step = tile.height / stories;
-   const y = row * step;
-   ctx.fillStyle = '#353d4a';
-   ctx.fillRect(0, y, w, 8);
-   ctx.fillStyle = '#85818b';
-   ctx.fillRect(0, y + 8, w, 2);
-   for (let col = 0; col < columns; col++) {
-    const bay = w / columns;
-    const x = col * bay + 11;
-    const top = y + 28;
-    const width = bay - 22;
-    const height = step - 63;
-    const lit = rand() < .30;
-    ctx.fillStyle = '#252c38';
-    ctx.fillRect(x - 4, top - 4, width + 8, height + 8);
-    const glass = ctx.createLinearGradient(0, top, 0, top + height);
-    glass.addColorStop(0, lit ? ['#d5b48a','#a8b9d4','#e3c49b','#9fbfc2'][style] : '#465975');
-    glass.addColorStop(1, lit ? '#70677a' : '#263548');
-    ctx.fillStyle = glass;
-    ctx.fillRect(x, top, width, height);
-    ctx.fillStyle = '#303745';
-    ctx.fillRect(x + width * .55, top, 3, height);
-    ctx.fillRect(x, top + height * .67, width, 3);
-    ctx.fillStyle = 'rgba(195,208,229,.26)';
-    ctx.fillRect(x + 2, top + 2, width - 4, 2);
-    ctx.fillStyle = '#7c8290';
-    ctx.fillRect(x - 5, top + height + 5, width + 10, 4);
-   }
-  }
-  ctx.fillStyle = '#383f4d';
-  ctx.fillRect(0, 1013, w, 11);
-  facades.push({material:new T.MeshLambertMaterial({map:textureFrom(tile)}),matrices:[]});
- }
- const samples=curve.getSpacedPoints(320);
- for(let x=-192;x<195;x+=11)for(let z=-205;z<90;z+=11){
-  if(samples.some(p=>Math.hypot(x-p.x,z-p.z)<halfWidth+7))continue;
-  const w=6+rand()*3,d=6+rand()*3,floors=1+Math.floor(rand()**1.4*4),style=Math.floor(rand()*4);
-  const level=8+rand()*3,h=floors*level;
-  for(let tier=0;tier<floors;tier++){
-   dummy.position.set(x,(tier+.5)*level,z);dummy.scale.set(w,level,d);dummy.rotation.set(0,0,0);dummy.updateMatrix();facades[style].matrices.push(dummy.matrix.clone());
-  }
-  instance(0x464853,x,h,z,w+.25,.4,d+.25);
-  instance(0x414452,x+.8,h+.9,z,w*.47,1.8,d*.43);
-  for(const side of [-1,1]){
-   instance(0x555b6a,x,h+.33,z+side*d*.48,w,.30,.14);
-   instance(0x555b6a,x+side*w*.48,h+.33,z,.14,.30,d);
-  }
-  if(rand()<.3){instance(0x767485,x,h+3,z,.08,4,.08);instance(0xfb5268,x,h+5,z,.17,.18,.17)}
-  if(rand()<.24)instance(0xbc88a7,x,2.6,z+d*.51,w*.8,.52,.35);
- }
- for(const facade of facades){
-  const mesh=new T.InstancedMesh(cube,facade.material,facade.matrices.length);
-  facade.matrices.forEach((matrix,i)=>mesh.setMatrixAt(i,matrix));scene.add(mesh);
- }
- for(const [color,items] of batches){const mesh=new T.InstancedMesh(cube,new T.MeshBasicMaterial({color}),items.length);items.forEach((m,i)=>mesh.setMatrixAt(i,m));scene.add(mesh)}
+  scene.add(portal);
 }
-
-
-
