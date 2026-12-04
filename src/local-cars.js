@@ -12,6 +12,8 @@ export async function installLocalCars(drivers, renderer) {
   const base = import.meta.env.BASE_URL + 'local-cars/';
   const manifest = await fetch(base + 'manifest.json');
   if (!manifest.ok || !manifest.headers.get('content-type')?.includes('json')) return;
+  const {models} = await manifest.json();
+  if (!Array.isArray(models) || !cars.some(({folder}) => models.includes(folder))) return;
   const environment = new RoomEnvironment();
   const generator = new T.PMREMGenerator(renderer);
   const reflection = generator.fromScene(environment).texture;
@@ -19,12 +21,13 @@ export async function installLocalCars(drivers, renderer) {
   generator.dispose();
 
   const loader = new GLTFLoader();
-  const results = await Promise.allSettled(cars.map(({folder}) => loader.loadAsync(base + folder + '/scene.gltf')));
+  const results = await Promise.allSettled(cars.map(({folder}) => models.includes(folder) ? loader.loadAsync(base + folder + '/scene.gltf') : null));
   results.forEach((result, index) => {
     if (result.status !== 'fulfilled') {
       console.warn('Could not load the local car', cars[index].folder, result.reason);
       return;
     }
+    if (!result.value) return;
     const {model, dimensions} = fitCar(result.value.scene, cars[index]);
     const wheels = prepareWheels(model);
     model.traverse(object => {
