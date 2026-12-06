@@ -1,6 +1,23 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Car races</title>  <script type="module" crossorigin src="/car-races/assets/index-DDWj0P3F.js"></script>
-  <link rel="stylesheet" crossorigin href="/car-races/assets/index-CtjHohHR.css">
-</head><body><canvas id="view"></canvas><header><b>CR<span>//</span></b><div class="header-actions"><button id="sound">Sound on</button><button id="pause-toggle" hidden>Pause <kbd>Esc</kbd></button></div></header><main id="menu"><small>INDIANAPOLIS MOTOR SPEEDWAY</small><h1>Car<br><em>races</em></h1><p id="summary" role="status">Loading the speedway…</p><button id="start" disabled>Start a race ↗</button><aside><kbd>W</kbd> Forward <kbd>S</kbd> Reverse<br><kbd>Shift</kbd> Boost <kbd>Space</kbd> Brake<br><kbd>← →</kbd> Steer</aside></main><section id="hud" hidden><b id="pos"></b><span id="lap">LAP 1 / 1</span><strong id="speed"></strong><small>KM/H</small><p id="effect"></p></section><div id="count"></div><nav hidden><button data-key="left">←</button><button data-key="right">→</button><button data-key="brake">Brake</button><button data-key="reverse">Reverse</button><button data-key="forward">Drive</button></nav>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Car races</title>  <script type="module" crossorigin src="/car-races/assets/index-Cpopbsfb.js"></script>
+  <link rel="stylesheet" crossorigin href="/car-races/assets/index-jI7hzNoZ.css">
+</head><body><canvas id="view"></canvas><header><b>CR<span>//</span></b><div class="header-actions"><button id="fullscreen" hidden>Full screen</button><button id="sound">Sound on</button><button id="pause-toggle" hidden>Pause <kbd>Esc</kbd></button></div></header><main id="menu"><small>INDIANAPOLIS MOTOR SPEEDWAY</small><h1>Car<br><em>races</em></h1><p id="summary" role="status">Loading the speedway…</p><label class="difficulty">Difficulty
+  <select id="difficulty">
+    <option value="easy">Easy</option>
+    <option value="normal" selected>Normal</option>
+    <option value="hard">Hard</option>
+  </select>
+</label><button id="start" disabled>Start a race ↗</button><aside><kbd>W</kbd> Forward <kbd>S</kbd> Reverse<br><kbd>Shift</kbd> Boost <kbd>Space</kbd> Brake<br><kbd>← →</kbd> Steer</aside><p id="rotate-hint">For a wider view, unlock screen rotation and turn your phone sideways.</p></main><section id="hud" hidden><b id="pos"></b><span id="lap">LAP 1 / 1</span><strong id="speed"></strong><small>KM/H</small><p id="effect"></p></section><div id="count"></div><nav aria-label="Driving controls" hidden>
+  <div class="steering-controls">
+    <button data-key="left" aria-label="Steer left">←</button>
+    <button data-key="right" aria-label="Steer right">→</button>
+  </div>
+  <div class="pedal-controls">
+    <button data-key="reverse">Reverse</button>
+    <button data-key="brake">Brake</button>
+    <button data-key="boost">Boost</button>
+    <button data-key="forward">Drive</button>
+  </div>
+</nav>
 <dialog id="pause-menu" aria-labelledby="pause-heading">
   <h2 id="pause-heading">Race paused</h2>
   <button id="resume" autofocus>Resume race</button>
