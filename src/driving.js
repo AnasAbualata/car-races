@@ -172,6 +172,19 @@ export function resolveCarContacts(drivers) {
   }
 }
 
+const rivalPace = {
+  easy: { cruise: 28, boost: 39 },
+  normal: { cruise: 37, boost: 49 },
+  hard: { cruise: 44, boost: 55 },
+};
+
+export function rivalTargetSpeed(car, rivalIndex, difficulty) {
+  const pace = rivalPace[difficulty];
+  if (car.slow) return 10;
+  if (car.boost) return pace.boost;
+  return pace.cruise + rivalIndex * 2 + Math.sin(car.d * .09 + rivalIndex) * 3;
+}
+
 export function playerSpeed(car, { forward, reverse, boost, brake, steering = false }, dt) {
   const direction = Number(forward) - Number(reverse);
   const forwardLimit = car.slow ? 10 : car.boost ? 66 : boost ? 58 : 50;

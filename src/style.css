@@ -13,3 +13,63 @@
 #pause-menu h2 { margin:0 0 18px; }
 #pause-menu button { display:block; margin-top:8px; width:100%; }
 #pause-menu #resume { background:#65ffda; color:#06161e; font-weight:800; }
+
+.difficulty {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-bottom:12px;
+  pointer-events:auto;
+}
+.difficulty select {
+  font:inherit;
+  color:inherit;
+  background:#11182b;
+  border:1px solid #ffffff60;
+  border-radius:6px;
+  padding:8px;
+}
+#rotate-hint { display:none; }
+nav {
+  left:max(4vw, env(safe-area-inset-left));
+  right:max(4vw, env(safe-area-inset-right));
+  bottom:max(38px, calc(env(safe-area-inset-bottom) + 12px));
+  justify-content:space-between;
+  flex-wrap:wrap;
+}
+nav div { display:flex; gap:6px; }
+nav button { min-width:44px; min-height:44px; }
+nav button:active { filter:brightness(1.25); }
+
+@media (any-pointer:coarse) {
+  aside, #pause-toggle kbd { display:none; }
+  header {
+    top:max(8px, env(safe-area-inset-top));
+    left:max(4vw, env(safe-area-inset-left));
+    right:max(4vw, env(safe-area-inset-right));
+  }
+  .header-actions button { padding:8px; }
+  nav button { padding-inline:8px; }
+  .track-credit { left:max(4vw, env(safe-area-inset-left)); }
+  .track-credit, footer { bottom:max(8px, env(safe-area-inset-bottom)); }
+}
+@media (any-pointer:coarse) and (orientation:portrait) {
+  #rotate-hint { display:block; font-size:13px; margin:10px 0 0; }
+}
+@media (orientation:landscape) and (max-height:500px) {
+  main {
+    inset:50px auto 26px 0;
+    width:65%;
+    padding:0 max(4vw, env(safe-area-inset-left));
+    background:linear-gradient(90deg,#070c20f8,#070c2099 64%,transparent);
+  }
+  h1 { font-size:clamp(34px,15dvh,68px); margin:8px 0; }
+  h1 br, aside { display:none; }
+  h1 em::before { content:' '; }
+  main p { margin:6px 0; }
+  .difficulty { margin-bottom:6px; }
+  #start { padding:8px 14px; }
+  section { top:55px; left:max(4vw, env(safe-area-inset-left)); padding:6px 10px; }
+  section strong { font-size:26px; }
+  #pause-menu { max-height:calc(100dvh - 24px); }
+}

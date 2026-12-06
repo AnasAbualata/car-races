@@ -4,7 +4,7 @@ import {installLocalCars} from './local-cars.js';
 import {createExhaust,flameLevel} from './exhaust.js';
 import {createSkidMarks} from './skids.js';
 import {length,frame,roadHeight,surfaceUnderCar,world} from './world.js';
-import {drive,resolveCarContacts,playerSpeed,currentLap,placement,lapCount,raceDistance} from './driving.js';
+import {drive,resolveCarContacts,playerSpeed,rivalTargetSpeed,currentLap,placement,lapCount,raceDistance} from './driving.js';
 import {createRaceAudio} from './race-audio.js';
 import './style.css';
 const $=s=>document.querySelector(s),scene=new T.Scene(),camera=new T.PerspectiveCamera(48,1,.15,2600);
@@ -33,6 +33,32 @@ let state='menu',clock=0,elapsed=0,last=0,raceVisualTime=0,pausedFrom=null,keys=
 const audio = createRaceAudio();
 const pauseMenu = $('#pause-menu');
 const pauseToggle = $('#pause-toggle');
+const difficultySelect = $('#difficulty');
+let difficulty = difficultySelect.value;
+const touchControls = new Map();
+const touchDevice = matchMedia('(any-pointer: coarse)');
+const fullscreen = $('#fullscreen');
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.onclick = async () => {
+ try {
+  if (document.fullscreenElement) {
+   await document.exitFullscreen();
+   return;
+  }
+  await document.documentElement.requestFullscreen();
+  if (touchDevice.matches) await screen.orientation?.lock?.('landscape');
+ } catch {
+  // Rotation and fullscreen support vary by browser. Manual rotation still works.
+ }
+};
+document.addEventListener('fullscreenchange', () => {
+ fullscreen.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
+function clearInputs() {
+ keys.clear();
+ touchControls.clear();
+}
+
 function initAudio(){audio.resume().catch(error=>console.warn('Audio could not start',error))}
 function tone(frequency){audio.cue(frequency,muted)}
 $('#sound').onclick=()=>{muted=!muted;$('#sound').textContent=muted?'Sound off':'Sound on';if(!muted)initAudio()};
@@ -45,7 +71,7 @@ function reset(){
  });
  pickups.forEach(p=>{p.mesh.visible=true;p.readyAt=0});
  skidMarks.reset();
- keys.clear();elapsed=0;raceVisualTime=0;notice='';until=0;
+ clearInputs();elapsed=0;raceVisualTime=0;notice='';until=0;
 }
 function closePause(){
  pausedFrom=null;
@@ -53,6 +79,7 @@ function closePause(){
 }
 function start(){
  closePause();
+ difficulty = difficultySelect.value;
  initAudio();
  reset();
  clock=3;state='count';
@@ -72,7 +99,7 @@ function returnToMenu(){
 function showMainMenu(){
  $('#menu').hidden=false;$('.track-credit').hidden=false;
  $('#hud').hidden=true;$('nav').hidden=true;pauseToggle.hidden=true;
- keys.clear();
+ clearInputs();
 }
 function togglePause(){
  if(state==='paused'){
@@ -83,7 +110,7 @@ function togglePause(){
  if(state!=='count'&&state!=='race') return;
  pausedFrom=state;
  state='paused';
- keys.clear();
+ clearInputs();
  audio.update({speed:0,throttle:false,enabled:false});
  pauseMenu.showModal();
 }
@@ -100,8 +127,22 @@ window.addEventListener('keydown',event=>{
 });
 const bindings={KeyW:'forward',KeyS:'reverse',ShiftLeft:'boost',ShiftRight:'boost',Space:'brake',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'};
 for(const type of ['keydown','keyup'])window.addEventListener(type,e=>{const k=bindings[e.code];if(!k||!['race','count'].includes(state))return;e.preventDefault();if(type==='keydown')keys.add(e.code);else keys.delete(e.code)});
-for(const b of document.querySelectorAll('[data-key]')){b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);keys.add(b.dataset.key)};b.onlostpointercapture=b.onpointercancel=b.onpointerup=()=>keys.delete(b.dataset.key)}
-window.onblur=()=>keys.clear();const held=k=>keys.has(k)||Object.keys(bindings).some(code=>bindings[code]===k&&keys.has(code));
+for (const button of document.querySelectorAll('[data-key]')) {
+ button.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !['race', 'count'].includes(state)) return;
+  button.setPointerCapture(event.pointerId);
+  touchControls.set(event.pointerId, button.dataset.key);
+ });
+ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  button.addEventListener(type, event => touchControls.delete(event.pointerId));
+ }
+}
+window.addEventListener('blur', clearInputs);
+document.addEventListener('visibilitychange', () => {
+ if (document.hidden) clearInputs();
+});
+const held = action => Object.keys(bindings).some(code => bindings[code] === action && keys.has(code))
+ || Array.from(touchControls.values()).includes(action);
 function apply(r,p){p.mesh.visible=false;p.readyAt=elapsed+9;const type=p.type;if(type===0)r.boost=2.4;if(type===1)r.shield=7;
  if(type===2){const target=drivers.filter(other=>other!==r&&!other.finish).sort((a,b)=>Math.abs(a.d-r.d)-Math.abs(b.d-r.d))[0];if(target){if(target.shield>0)target.shield=0;else target.slow=1.6}}
  if(r===player){notice=['Boost engaged','Shield active','Trap hit rival'][type];until=elapsed+1.8;tone([740,990,470][type])}}
@@ -117,7 +158,7 @@ function move(dt,time){elapsed+=dt;drivers.forEach((r,i)=>{
    boost:held('boost'),brake:braking,steering:steering!==0||Math.abs(r.slip)>.07
   },dt);
  }else{
-  const target=r.slow?10:r.boost?66:37+i*2+Math.sin(r.d*.09+i)*3;
+  const target=rivalTargetSpeed(r, i, difficulty);
   r.v=T.MathUtils.damp(r.v,target,target>r.v?.77:.39,dt);
  }
  const throttle=i===0&&held('forward')&&!held('reverse');
@@ -160,7 +201,17 @@ function move(dt,time){elapsed+=dt;drivers.forEach((r,i)=>{
   showMainMenu();tone(880);
  }
 }
-function resize(){renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}onresize=resize;resize();reset();
+function resize() {
+ const { clientWidth, clientHeight } = renderer.domElement;
+ renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice.matches ? 1.25 : 1.75));
+ renderer.setSize(clientWidth, clientHeight, false);
+ camera.aspect = clientWidth / clientHeight;
+ camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+touchDevice.addEventListener('change', resize);
+resize();
+reset();
 renderer.setAnimationLoop(ms=>{
  const time=ms/1000,dt=Math.min(.12,time-last);
  last=time;
