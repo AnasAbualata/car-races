@@ -1,0 +1,5 @@
+Car Kit: sedan-sports model and colormap by Kenney. CC0 1.0.
+https://kenney.nl/assets/car-kit
+https://creativecommons.org/publicdomain/zero/1.0/
+Modified in-game with team colors, steering and wheel animation.
+
